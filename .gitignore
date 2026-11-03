@@ -6,3 +6,8 @@ bin/
 
 #Visual Studio Cache/options Directory
 .vs/
+
+
+compile_commands.json
+*.db
+.cache/
