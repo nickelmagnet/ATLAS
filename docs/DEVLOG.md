@@ -25,3 +25,18 @@ Also an exam is event but prep for it is another task, which is a deadline(basic
 
 ---
 
+##  04 December 2026 15:47:16
+
+Continuing:-
+Here ar the inputs i think we need for each type/category:
+Fixed :- start , end time
+Repeating:- intereval; frequency
+Deadline:- deadline
+Chill:- nothing
+
+Academic:- major / minor (it'll be fixed/deadline)
+Projects:- major / minor (its mostly deadline/chill)
+Health:-   nothing ig (its mostly repeating)
+Chores:- maybe major/minor (repeating/deadline)
+merging both health and chores into one (Life) health is ig more frequent repeating thing in life ig
+Ideas:- its jus chill (basically minor minor project(im removing it with no deadline))
