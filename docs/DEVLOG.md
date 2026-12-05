@@ -30,6 +30,7 @@ Also an exam is event but prep for it is another task, which is a deadline(basic
 Continuing:-
 Here ar the inputs i think we need for each type/category:
 Fixed :- start , end time
+Semifixed :- its just fixed but with less consequences
 Repeating:- intereval; frequency
 Deadline:- deadline
 Chill:- nothing

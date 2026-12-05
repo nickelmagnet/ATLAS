@@ -1,40 +1,81 @@
-#include <task.h>
+#include "task.h"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace {
+	// Fixed
 	constexpr double MIN_FIXED = 70.0;
 	constexpr double MAX_SCORE = 100.0;
-	constexpr double proj_fix_diff = 5.0;
-	constexpr double life_fix_diff = 5.0;
-	constexpr double proj_base = 25.0;
-	constexpr double acad_base = 20.0;
-	constexpr double chill_diff = 5.0;
-	constexpr Timepoint prep_time = std::chrono::minutes(20);
+	constexpr double PROJ_DIFF = 5.0;
+	constexpr double LIFE_DIFF = 5.0;
+	constexpr std::chrono::minutes PREP_TIME{ 20 };
+	// Deadline
+	constexpr double MAX_ACAD = 95.0;
+	constexpr double MAX_PROJ = 90.0;
+	constexpr double PROJ_BASE = 25.0;
+	constexpr double ACAD_BASE = 20.0;
+	//Chill
+	constexpr double CHILL_DIFF = 5.0;
+	constexpr double CHILL_RISE_DAYS = 30.0;  // roughly how long a Chill task takes to mostly saturate
+
+	using Days = std::chrono::duration<double, std::ratio<86400>>;
+
+	// signed days from a to b (positive if b is later)
+	double days_between(TimePoint a, TimePoint b) {
+		return std::chrono::duration_cast<Days>(b - a).count();
+	}
 }
 
-//start,end,workcnt,severity,type,category
-
 double CalcScore(const Task& t, TimePoint now) {
+	const double sev = std::clamp(t.severity, 1, 5);  // 1 = most important, 5 = least
+	const double lvl = sev - 1.0;                      // 0 for the most important
+
 	if (t.type == Type::Fixed) {
-		if (now + prep_time > t.start_time )
-		{
-			if(t.category == Category::Academic)
-				d = 0;
-			else if(t.category == Category::Projects)
-				d = proj_fix_diff;
-			else if(t.category == Category::Life)
-				d = life_fix_diff;
-			return MIN_FIXED + (MAX_SCORE-MIN_FIXED)*std::exp(-(t.severity-1)/5) - d;
+		if (!t.start_time || !t.end_time) return 0.0;
+		if (now + PREP_TIME <= *t.start_time || now >= *t.end_time) return 0.0;
+
+		double d = 0.0;
+		switch (t.category) {
+		case Category::Academic: d = 0.0;       break;
+		case Category::Projects: d = PROJ_DIFF; break;
+		case Category::Life:     d = LIFE_DIFF; break;
 		}
+		return MIN_FIXED + (MAX_SCORE - MIN_FIXED) * std::exp(-lvl / 5.0) - d;
 	}
-	else if (t.type == Type::Repeating) {
-		// Implementation for repeating tasks
+
+	if (t.type == Type::Deadline) {
+		if (!t.end_time) return 0.0;
+		const double days_left = days_between(now, *t.end_time);
+
+		double base = 0.0, top = 0.0;
+		switch (t.category) {
+		case Category::Academic: base = ACAD_BASE - lvl; top = MAX_ACAD - lvl;              break;
+		case Category::Projects: base = PROJ_BASE - lvl; top = MAX_PROJ - lvl;              break;
+		case Category::Life:     base = 0.0;             top = MAX_PROJ - CHILL_DIFF - lvl; break;
+		}
+
+		if (days_left <= 0.0) return top;   // overdue = top of its own range
+
+		if (t.category == Category::Academic) {
+			return base + (top - base) / (1.0 + std::exp(-2.0 * (1.0 - days_left * sev)));
+		}
+
+		const double span = days_between(t.created_at, *t.end_time);
+		if (span <= 0.0) return top;
+		const double p = std::clamp(days_between(t.created_at, now) / span, 0.0, 1.0);
+
+		if (t.category == Category::Projects)
+			return base + (top - base) * (1.0 - std::exp(-2.0 * p / sev));
+		return base + (top - base) * p;     // Life
 	}
-	else if (t.type == Type::Deadline) {
-		// Implementation for deadline tasks
+
+	if (t.type == Type::Chill && t.category == Category::Projects) {
+		const double base = PROJ_BASE - CHILL_DIFF - lvl;
+		const double top = MAX_PROJ - CHILL_DIFF - lvl;
+		const double age = std::clamp(days_between(t.created_at, now), 0.0, 1e9);
+		return base + (top - base) * (1.0 - std::exp(-2.0 * age / (sev * CHILL_RISE_DAYS)));
 	}
-	else if (t.type == Type::Chill) {
-		// Implementation for chill tasks
-	}
+
 	return 0.0;
 }
