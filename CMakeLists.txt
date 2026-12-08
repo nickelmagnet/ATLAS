@@ -10,17 +10,18 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin")
 
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include")
+
 add_executable(atlas
     src/main.cpp
-    src/db.cpp 
-    src/cli.cpp 
+    src/db.cpp
+    src/cli.cpp
     src/task.cpp
+    src/scorer.cpp
 )
+target_link_libraries(atlas PRIVATE unofficial::sqlite3::sqlite3)
 
-target_include_directories(atlas PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-
-target_link_libraries(atlas PRIVATE
-    unofficial::sqlite3::sqlite3
+add_executable(test_scorer
+    src/scorer.cpp
+    tests/scorer_test.cpp
 )

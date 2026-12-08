@@ -27,8 +27,9 @@ struct Task {
     int severity = 1;                     // bigger = more important
     std::optional<TimePoint> start_time;  // Fixed / Repeating only
     std::optional<TimePoint> end_time;    // end of slot, or the deadline (Deadline uses only this)
-	int work_count = 0;                   // how many times worked on this task
-    std::string created_at;               // filled by DB default
+	double done_hours = 0;                   // how many hours worked on this task
+    double total_hours;                  // how many hours total this task is expected to take
+    TimePoint created_at{};               // filled by DB default
 };
 
 double CalcScore(const Task& t, TimePoint now);

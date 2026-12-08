@@ -41,3 +41,9 @@ Health:-   nothing ig (its mostly repeating)
 Chores:- maybe major/minor (repeating/deadline)
 merging both health and chores into one (Life) health is ig more frequent repeating thing in life ig
 Ideas:- its jus chill (basically minor minor project(im removing it with no deadline))
+
+##  05 December 2026 19:07:11
+Today i completed the base design for the scorer. Things to do next are:
+- Changing score with Work count 
+- Repeating tasks
+- Changing other files accordingly

@@ -12,12 +12,15 @@ namespace {
 	constexpr std::chrono::minutes PREP_TIME{ 20 };
 	// Deadline
 	constexpr double MAX_ACAD = 95.0;
-	constexpr double MAX_PROJ = 90.0;
+	constexpr double MAX_PROJ = 85.0;
 	constexpr double PROJ_BASE = 25.0;
 	constexpr double ACAD_BASE = 20.0;
 	//Chill
 	constexpr double CHILL_DIFF = 5.0;
-	constexpr double CHILL_RISE_DAYS = 30.0;  // roughly how long a Chill task takes to mostly saturate
+	constexpr double CHILL_RISE_DAYS = 30.0;
+
+	constexpr double SHIFT = 0.5;
+	constexpr double ACAD_SHIFT = 0.5;
 
 	using Days = std::chrono::duration<double, std::ratio<86400>>;
 
@@ -47,6 +50,10 @@ double CalcScore(const Task& t, TimePoint now) {
 	if (t.type == Type::Deadline) {
 		if (!t.end_time) return 0.0;
 		const double days_left = days_between(now, *t.end_time);
+		double w = 0.0;
+		if(t.total_hours > 0.0) w = std::clamp(t.done_hours / t.total_hours, 0.0, 0.9);
+		const double multiplier = 1/ (1.0 - w);
+		const double days_eff = days_left * multiplier;
 
 		double base = 0.0, top = 0.0;
 		switch (t.category) {
@@ -58,15 +65,17 @@ double CalcScore(const Task& t, TimePoint now) {
 		if (days_left <= 0.0) return top;   // overdue = top of its own range
 
 		if (t.category == Category::Academic) {
-			return base + (top - base) / (1.0 + std::exp(-2.0 * (1.0 - days_left * sev)));
+			const double lead = 7.0 / (sev * sev);
+			return base + (top - base) / (1.0 + std::exp(-2.0 * (1.0 - (days_eff) / lead)));
 		}
 
 		const double span = days_between(t.created_at, *t.end_time);
 		if (span <= 0.0) return top;
 		const double p = std::clamp(days_between(t.created_at, now) / span, 0.0, 1.0);
+		const double p_eff = std::clamp(1 - (1 - p) * multiplier, 0.0, 1.0);
 
 		if (t.category == Category::Projects)
-			return base + (top - base) * (1.0 - std::exp(-2.0 * p / sev));
+			return base + (top - base) * (1.0 - std::exp(-2.0 * p_eff / sev));
 		return base + (top - base) * p;     // Life
 	}
 
@@ -74,7 +83,8 @@ double CalcScore(const Task& t, TimePoint now) {
 		const double base = PROJ_BASE - CHILL_DIFF - lvl;
 		const double top = MAX_PROJ - CHILL_DIFF - lvl;
 		const double age = std::clamp(days_between(t.created_at, now), 0.0, 1e9);
-		return base + (top - base) * (1.0 - std::exp(-2.0 * age / (sev * CHILL_RISE_DAYS)));
+		const double age_eff = std::max(0.0, age - t.done_hours * SHIFT);
+		return base + (top - base) * (1.0 - std::exp(-2.0 * age_eff / (sev * CHILL_RISE_DAYS)));
 	}
 
 	return 0.0;
