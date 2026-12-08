@@ -1,14 +1,26 @@
 CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    priority INTEGER DEFAULT 3,
-    deadline TEXT,
-    status TEXT DEFAULT 'pending',
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL,
+    status      TEXT DEFAULT 'pending',
+    category    TEXT NOT NULL
+                CHECK (category IN ('Academic', 'Projects', 'Life')),
+    type        TEXT NOT NULL
+                CHECK (type IN ('Fixed', 'Deadline', 'Chill')),
+    severity    INTEGER NOT NULL DEFAULT 3
+                CHECK (severity BETWEEN 1 AND 5),
+
+    start_time  INTEGER,   -- epoch seconds, NULL if not applicable
+    end_time    INTEGER,   -- epoch seconds; the deadline for Deadline tasks
+
+    total_hours REAL CHECK (total_hours IS NULL OR total_hours > 0),
+    done_hours  REAL NOT NULL DEFAULT 0 CHECK (done_hours >= 0),
+    work_count  INTEGER NOT NULL DEFAULT 0,
+
+    created_at  INTEGER NOT NULL   -- epoch seconds, set from C++
 );
 
 CREATE TABLE IF NOT EXISTS dependencies (
-    task_id INTEGER NOT NULL REFERENCES tasks(id),
-    depends_on_id INTEGER NOT NULL REFERENCES tasks(id),
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    depends_on_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     PRIMARY KEY (task_id, depends_on_id)
 );

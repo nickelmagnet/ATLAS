@@ -43,7 +43,15 @@ merging both health and chores into one (Life) health is ig more frequent repeat
 Ideas:- its jus chill (basically minor minor project(im removing it with no deadline))
 
 ##  05 December 2026 19:07:11
+
 Today i completed the base design for the scorer. Things to do next are:
 - Changing score with Work count 
 - Repeating tasks
 - Changing other files accordingly
+
+##  08 December 2026 23:06:11
+
+Finished work count. did the following:
+- For chill things just a simple roll back to few days
+- for projects change p to be lesser aka 1- (1-p)*multiplier
+- changed eff days left to be relaxed if work is being done

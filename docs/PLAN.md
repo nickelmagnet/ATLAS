@@ -7,12 +7,10 @@ need to be explicitly given as: cateogry, deadline, or maybe time of event(if it
 Then it will have a scoring mechanism to rank the events based on the arguments given by the user.
 and give the best possible event to do.
 
-- write scorer
-- modify schema.sql
 - modify db
 - modify cli
 - put so score is calc for next
-- a func of work .. which increments chunk did;
+- something of depending tasks
 - then do similar for repeating events
 
 ---
