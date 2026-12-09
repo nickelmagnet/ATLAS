@@ -79,9 +79,13 @@ double CalcScore(const Task& t, TimePoint now) {
 		return base + (top - base) * p;     // Life
 	}
 
-	if (t.type == Type::Chill && t.category == Category::Projects) {
-		const double base = PROJ_BASE - CHILL_DIFF - lvl;
-		const double top = MAX_PROJ - CHILL_DIFF - lvl;
+	if (t.type == Type::Chill) {
+		double base = 0.0, top = 0.0;
+		switch (t.category) {
+		case Category::Academic: base = ACAD_BASE - CHILL_DIFF -lvl; top = MAX_PROJ - 2*CHILL_DIFF - lvl;     break;
+		case Category::Projects: base = PROJ_BASE -CHILL_DIFF - lvl; top = MAX_PROJ - CHILL_DIFF - lvl;     break;
+		case Category::Life:     base = 0.0;             top = MAX_PROJ - 2*CHILL_DIFF - lvl; break;
+		}
 		const double age = std::clamp(days_between(t.created_at, now), 0.0, 1e9);
 		const double age_eff = std::max(0.0, age - t.done_hours * SHIFT);
 		return base + (top - base) * (1.0 - std::exp(-2.0 * age_eff / (sev * CHILL_RISE_DAYS)));

@@ -16,8 +16,7 @@ void print_usage() {
         "  atlas delete <id>\n";
 }
 
-std::optional<std::string> get_flag_value(const std::vector<std::string>& args,
-                                           const std::string& flag) {
+std::optional<std::string> get_flag_value(const std::vector<std::string>& args, const std::string& flag) {
     for (size_t i = 0; i < args.size(); ++i) {
         if (args[i] == flag && i + 1 < args.size()) {
             return args[i + 1];

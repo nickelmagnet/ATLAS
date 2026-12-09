@@ -28,7 +28,7 @@ struct Task {
     std::optional<TimePoint> start_time;  // Fixed / Repeating only
     std::optional<TimePoint> end_time;    // end of slot, or the deadline (Deadline uses only this)
 	double done_hours = 0;                   // how many hours worked on this task
-    double total_hours;                  // how many hours total this task is expected to take
+    double total_hours = 0;                  // how many hours total this task is expected to take
     TimePoint created_at{};               // filled by DB default
 };
 
