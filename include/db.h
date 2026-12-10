@@ -17,11 +17,13 @@ public:
     void init_schema(const std::string& schema_sql_path);
 
     int add_task(const Task& t);              // returns new id
+    std::optional<Task> get_task(int id);
+    bool update_task(const Task& t);
+    bool delete_task(int id);
+
     std::vector<Task> list_tasks(const std::string& status_filter = "pending");
     bool mark_done(int id);
-    std::optional<Task> next_task();
-    bool edit_task(int id, const TaskEdit& edit);
-    bool delete_task(int id);
+    bool log_work(int id, double hours);
 
 private:
     sqlite3* db_ = nullptr;
