@@ -2,12 +2,12 @@
 #include <string>
 #include <optional>
 #include <chrono>
+#include <string_view>
 
 using TimePoint = std::chrono::system_clock::time_point;
 
 enum class Type {
     Fixed,
-    Repeating,
     Deadline,
     Chill,
 };
@@ -34,7 +34,18 @@ struct Task {
 
 double CalcScore(const Task& t, TimePoint now);
 
+const char* to_cstr(Category c);
+const char* to_cstr(Type t);
+
+std::optional<Category> parse_category(std::string_view s);
+std::optional<Type>     parse_type(std::string_view s);
+
 std::string task_to_line(const Task& t);
+
+int64_t to_epoch(TimePoint tp);
+TimePoint from_epoch(int64_t secs);
+std::string format_time(TimePoint tp);
+std::optional<TimePoint> parse_time(std::string_view s);
 
 struct TaskEdit {
     std::optional<std::string> title;
