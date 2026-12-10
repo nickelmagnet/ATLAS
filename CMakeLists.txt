@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin")
 
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(CLI11 CONFIG REQUIRED)
 
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -19,7 +20,7 @@ add_executable(atlas
     src/task.cpp
     src/scorer.cpp
 )
-target_link_libraries(atlas PRIVATE unofficial::sqlite3::sqlite3)
+target_link_libraries(atlas PRIVATE unofficial::sqlite3::sqlite3 CLI11:CLI11)
 
 add_executable(test_scorer
     src/scorer.cpp

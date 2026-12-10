@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 
     total_hours REAL CHECK (total_hours IS NULL OR total_hours > 0),
     done_hours  REAL NOT NULL DEFAULT 0 CHECK (done_hours >= 0),
-    created_at  INTEGER NOT NULL   -- epoch seconds, set from C++
+    created_at  INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
 CREATE TABLE IF NOT EXISTS dependencies (
