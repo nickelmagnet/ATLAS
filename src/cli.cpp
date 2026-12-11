@@ -26,7 +26,7 @@
 
 namespace {
 
-constexpr int DEFAULT_SEVERITY = 3;   // matches the schema default
+constexpr int DEFAULT_SEVERITY = 2;   // matches the schema default
 
 // Something the user typed is wrong or missing (bad value, failed validation...).
 struct UsageError : std::runtime_error {
@@ -113,10 +113,16 @@ Type type_or_throw(const std::string& s) {
     throw UsageError("unknown type '" + s + "' (use fixed, deadline or chill)");
 }
 
-TimePoint time_or_throw(const std::string& s, const char* flag) {
-    if (auto tp = parse_time(s)) return *tp;
-    throw UsageError(std::string("can't read ") + flag + " '" + s +
-                     "' (use YYYY-MM-DD or \"YYYY-MM-DD HH:MM\")");
+TimePoint time_or_throw(const std::string& s, const std::string& label) {
+    auto tp = parse_time(s);
+    if (!tp) {
+        throw UsageError(std::string("can't read ") + label + " '" + s +
+                         "' (use YYYY-MM-DD or \"YYYY-MM-DD HH:MM\")");
+    }
+    if (*tp <= std::chrono::system_clock::now()) {
+        throw UsageError(label + " must be in the future");
+    }
+    return *tp;
 }
 
 // Shared by add and edit. Returns the first problem, or nullopt if the task is fine.
@@ -217,8 +223,11 @@ int ask_severity() {
 
 TimePoint ask_time(const std::string& label) {
     while (true) {
-        if (auto tp = parse_time(ask(label + " (YYYY-MM-DD or YYYY-MM-DD HH:MM)"))) return *tp;
-        std::cout << "  couldn't read that time, try again.\n";
+        try {
+            return time_or_throw(ask(label + " (YYYY-MM-DD or YYYY-MM-DD HH:MM)"), label);
+        } catch (const UsageError& e) {
+            std::cout << "  " << e.what() << ", try again.\n";
+        }
     }
 }
 
@@ -539,8 +548,8 @@ void print_help() {
         "  delete [d]   delete <id>\n"
         "\n"
         "Time:      YYYY-MM-DD or \"YYYY-MM-DD HH:MM\"\n"
-        "Severity:  1 = most important, 5 = least (default 3)\n"
-        "Missing values are asked for when run interactively. Type 'cancel' at a prompt to abort.\n"
+        "Severity:  1 = most important, 5 = least (default 2)\n"
+        "Type 'cancel' at a prompt to abort.\n"
         "Run `atlas <command> --help` for details, or `atlas` alone for the interactive shell.\n"
         "Inside the shell: help, exit.\n";
 }

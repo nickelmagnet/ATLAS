@@ -20,7 +20,10 @@ add_executable(atlas
     src/task.cpp
     src/scorer.cpp
 )
-target_link_libraries(atlas PRIVATE unofficial::sqlite3::sqlite3 CLI11:CLI11)
+target_link_libraries(atlas PRIVATE
+    unofficial::sqlite3::sqlite3
+    CLI11::CLI11
+)
 
 add_executable(test_scorer
     src/scorer.cpp

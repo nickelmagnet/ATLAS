@@ -49,7 +49,8 @@ int Database::add_task(const Task& t) {
     else sqlite3_bind_null(stmt, 6);
     if (t.end_time.has_value())   sqlite3_bind_int64(stmt, 7, to_epoch(*t.end_time));
     else sqlite3_bind_null(stmt, 7);
-    sqlite3_bind_double(stmt, 8, t.total_hours);
+    if (t.total_hours > 0) sqlite3_bind_double(stmt, 8, t.total_hours);
+    else sqlite3_bind_null(stmt,8);
     sqlite3_bind_double(stmt, 9, t.done_hours);
 
     if (sqlite3_step(stmt) != SQLITE_DONE) {
@@ -62,7 +63,7 @@ int Database::add_task(const Task& t) {
     return static_cast<int>(sqlite3_last_insert_rowid(db_));
 }
 
-Task row_to_task(sqlite3_stmt* stmt) {
+Task Database::row_to_task(sqlite3_stmt* stmt) {
     Task t{};
     t.id    = sqlite3_column_int(stmt, 0);
     t.title = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
@@ -92,7 +93,7 @@ Task row_to_task(sqlite3_stmt* stmt) {
 
 std::optional<Task> Database::get_task(int id) {
     const char* sql =
-        "SELECT id, title, category, type, severity, status "
+        "SELECT id, title, category, type, severity, status, "
         "start_time, end_time, total_hours, done_hours, created_at "
         "FROM tasks WHERE id = ?;";
 
@@ -112,7 +113,7 @@ std::optional<Task> Database::get_task(int id) {
 
 std::vector<Task> Database::list_tasks(const std::string& status_filter) {
     std::string sql =
-        "SELECT id, title, category, type, severity, status "
+        "SELECT id, title, category, type, severity, status, "
         "start_time, end_time, total_hours, done_hours, created_at FROM tasks";
 
     bool filter = !status_filter.empty() && status_filter != "all";
@@ -185,6 +186,38 @@ bool Database::log_work(int id, double hours) {
         std::string err = sqlite3_errmsg(db_);
         sqlite3_finalize(stmt);
         throw std::runtime_error("log_work failed: " + err);
+    }
+    sqlite3_finalize(stmt);
+    return sqlite3_changes(db_) > 0;
+}
+
+bool Database::update_task(const Task& t) {
+    const char* sql =
+        "UPDATE tasks SET title = ?, category = ?, type = ?, severity = ?, status = ?, "
+        "start_time = ?, end_time = ?, total_hours = ?, done_hours = ? WHERE id = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("update_task prepare failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+
+    sqlite3_bind_text(stmt, 1, t.title.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, to_cstr(t.category), -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 3, to_cstr(t.type), -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 4, t.severity);
+    sqlite3_bind_text(stmt, 5, t.status.c_str(), -1, SQLITE_TRANSIENT);
+    if (t.start_time) sqlite3_bind_int64(stmt, 6, to_epoch(*t.start_time));
+    else sqlite3_bind_null(stmt, 6);
+    if (t.end_time) sqlite3_bind_int64(stmt, 7, to_epoch(*t.end_time));
+    else sqlite3_bind_null(stmt, 7);
+    if (t.total_hours > 0) sqlite3_bind_double(stmt, 8, t.total_hours);
+    else sqlite3_bind_null(stmt, 8);
+    sqlite3_bind_double(stmt, 9, t.done_hours);
+    sqlite3_bind_int(stmt, 10, t.id);
+
+    if (sqlite3_step(stmt) != SQLITE_DONE) {
+        std::string err = sqlite3_errmsg(db_);
+        sqlite3_finalize(stmt);
+        throw std::runtime_error("update_task failed: " + err);
     }
     sqlite3_finalize(stmt);
     return sqlite3_changes(db_) > 0;

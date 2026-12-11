@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS tasks (
                 CHECK (category IN ('Academic', 'Projects', 'Life')),
     type        TEXT NOT NULL
                 CHECK (type IN ('Fixed', 'Deadline', 'Chill')),
-    severity    INTEGER NOT NULL DEFAULT 3
+    severity    INTEGER NOT NULL DEFAULT 2
                 CHECK (severity BETWEEN 1 AND 5),
 
     start_time  INTEGER,   -- epoch seconds, NULL if not applicable

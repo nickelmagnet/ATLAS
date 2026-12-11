@@ -1,14 +1,21 @@
 #include "task.h"
 #include <sstream>
+#include <cassert>
 
 std::string task_to_line(const Task& t) {
     std::ostringstream out;
     out << "#" << t.id << "  " << t.title
         << "\n   category: " << to_cstr(t.type) << " " << to_cstr(t.category) << " / sev " << t.severity
-        << "\n    status:   " << t.status;
-    if (t.end_time) {
-        out << "\n    deadline: " << format_time(*t.end_time);
-    }
+        << "\n   status:   " << t.status;
+    if (t.total_hours > 0)          out << "\n   progress: " << t.done_hours << "/" << t.total_hours << "h";
+    else if (t.done_hours > 0)      out << "\n   logged:   " << t.done_hours << "h";
+    if (t.type == Type::Deadline) {
+        assert(t.end_time.has_value());
+    out << "\n   deadline: " << format_time(*t.end_time);
+    } else if (t.type == Type::Fixed) {
+        assert(t.start_time.has_value() && t.end_time.has_value());
+        out << "\n   window:   " << format_time(*t.start_time) << " -> " << format_time(*t.end_time);
+    }    
     return out.str();
 }
  
