@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE TABLE IF NOT EXISTS dependencies (
-    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    task_id       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     depends_on_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    PRIMARY KEY (task_id, depends_on_id)
+    PRIMARY KEY (task_id, depends_on_id),
+    CHECK (task_id != depends_on_id)
 );

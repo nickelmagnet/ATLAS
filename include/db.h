@@ -24,6 +24,12 @@ public:
     std::vector<Task> list_tasks(const std::string& status_filter = "pending");
     bool mark_done(int id);
     bool log_work(int id, double hours);
+    
+    bool add_dep(int task_id, int depends_on_id);
+    bool remove_dep(int task_id, int depends_on_id);
+    
+    std::vector<int> get_prerequisites(int task_id);
+    std::vector<std::pair<int,int>> get_all_deps();
 
 private:
     sqlite3* db_ = nullptr;

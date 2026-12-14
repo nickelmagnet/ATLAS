@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <unordered_map>
+#include <unordered_set>
+
 
 namespace {
 	// Fixed
@@ -92,4 +95,31 @@ double CalcScore(const Task& t, TimePoint now) {
 	}
 
 	return 0.0;
+}
+
+std::unordered_map<int, double> compute_effective_scores(const std::vector<Task>& tasks, const std::vector<std::pair<int, int>>& deps,TimePoint now)
+{
+    std::unordered_map<int, double> scores;
+    std::unordered_set<int> pending;
+
+    for (const auto& t : tasks) {
+        scores[t.id] = CalcScore(t, now);
+        if (t.status == "pending") {
+            pending.insert(t.id);
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& [task, dep] : deps) {
+            if (!pending.count(task) || !pending.count(dep)) continue;
+            if (scores[task] > scores[dep]) {
+                scores[dep] = scores[task];
+                changed = true;
+            }
+        }
+    }
+
+    return scores;
 }

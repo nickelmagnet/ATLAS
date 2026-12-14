@@ -4,6 +4,8 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <unordered_map>
+#include <unordered_set>
 
 Database::Database(const std::string& path) {
     if (sqlite3_open(path.c_str(), &db_) != SQLITE_OK) {
@@ -219,6 +221,77 @@ bool Database::update_task(const Task& t) {
         sqlite3_finalize(stmt);
         throw std::runtime_error("update_task failed: " + err);
     }
+    sqlite3_finalize(stmt);
+    return sqlite3_changes(db_) > 0;
+}
+
+std::vector<int> Database::get_prerequisites(int task_id) {
+    std::vector<int> out;
+    const char* sql = "SELECT depends_on_id FROM task_deps WHERE task_id = ? ORDER BY depends_on_id;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
+
+    sqlite3_bind_int(stmt, 1, task_id);
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        out.push_back(sqlite3_column_int(stmt, 0));
+    }
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+std::vector<std::pair<int, int>> Database::get_all_deps() {
+    std::vector<std::pair<int, int>> out;
+    const char* sql = "SELECT task_id, depends_on_id FROM task_deps;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        out.emplace_back(sqlite3_column_int(stmt, 0), sqlite3_column_int(stmt, 1));
+    }
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+bool Database::add_dep(int task_id, int depends_on_id) {
+    if (task_id == depends_on_id) return false;
+    if (!get_task(task_id) || !get_task(depends_on_id)) return false;
+
+    // DFS from depends_on_id: if it reaches task_id then a cycle
+    std::unordered_map<int, std::vector<int>> adj;
+    for (auto [task, dep] : get_all_deps()) {
+        if (task == task_id && dep == depends_on_id) return false; // task, dep alr exists
+        adj[task].push_back(dep);
+    }
+
+    std::vector<int> stack = {depends_on_id};
+    std::unordered_set<int> seen;
+    while (!stack.empty()) {
+        int cur = stack.back();
+        stack.pop_back();
+        if (cur == task_id) return false;
+        if (!seen.insert(cur).second) continue;
+        for (int p : adj[cur]) stack.push_back(p);
+    }
+
+    const char* sql = "INSERT INTO task_deps (task_id, depends_on_id) VALUES (?, ?);";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+
+    sqlite3_bind_int(stmt, 1, task_id);
+    sqlite3_bind_int(stmt, 2, depends_on_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE;
+}
+
+bool Database::remove_dep(int task_id, int depends_on_id) {
+    const char* sql = "DELETE FROM task_deps WHERE task_id = ? AND depends_on_id = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+
+    sqlite3_bind_int(stmt, 1, task_id);
+    sqlite3_bind_int(stmt, 2, depends_on_id);
+    sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return sqlite3_changes(db_) > 0;
 }
