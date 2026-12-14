@@ -3,6 +3,7 @@
 #include <optional>
 #include <chrono>
 #include <string_view>
+#include <unordered_map>
 
 using TimePoint = std::chrono::system_clock::time_point;
 
@@ -33,6 +34,7 @@ struct Task {
 };
 
 double CalcScore(const Task& t, TimePoint now);
+std::unordered_map<int, double> compute_effective_scores(const std::vector<Task>& tasks, const std::vector<std::pair<int, int>>& deps,TimePoint now);
 
 const char* to_cstr(Category c);
 const char* to_cstr(Type t);

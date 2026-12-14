@@ -13,6 +13,13 @@ Database::Database(const std::string& path) {
         sqlite3_close(db_);
         throw std::runtime_error("Failed to open DB: " + err);
     }
+    char* err_msg = nullptr;
+    if (sqlite3_exec(db_, "PRAGMA foreign_keys = ON;", nullptr, nullptr, &err_msg) != SQLITE_OK) {
+        std::string err = err_msg ? err_msg : "unknown error";
+        sqlite3_free(err_msg);
+        sqlite3_close(db_);
+        throw std::runtime_error("Failed to enable foreign keys: " + err);
+    }
 }
 
 Database::~Database() {
@@ -227,7 +234,7 @@ bool Database::update_task(const Task& t) {
 
 std::vector<int> Database::get_prerequisites(int task_id) {
     std::vector<int> out;
-    const char* sql = "SELECT depends_on_id FROM task_deps WHERE task_id = ? ORDER BY depends_on_id;";
+    const char* sql = "SELECT depends_on_id FROM dependencies WHERE task_id = ? ORDER BY depends_on_id;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
 
@@ -241,7 +248,7 @@ std::vector<int> Database::get_prerequisites(int task_id) {
 
 std::vector<std::pair<int, int>> Database::get_all_deps() {
     std::vector<std::pair<int, int>> out;
-    const char* sql = "SELECT task_id, depends_on_id FROM task_deps;";
+    const char* sql = "SELECT task_id, depends_on_id FROM dependencies;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
 
@@ -273,7 +280,7 @@ bool Database::add_dep(int task_id, int depends_on_id) {
         for (int p : adj[cur]) stack.push_back(p);
     }
 
-    const char* sql = "INSERT INTO task_deps (task_id, depends_on_id) VALUES (?, ?);";
+    const char* sql = "INSERT INTO dependencies (task_id, depends_on_id) VALUES (?, ?);";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
@@ -285,7 +292,7 @@ bool Database::add_dep(int task_id, int depends_on_id) {
 }
 
 bool Database::remove_dep(int task_id, int depends_on_id) {
-    const char* sql = "DELETE FROM task_deps WHERE task_id = ? AND depends_on_id = ?;";
+    const char* sql = "DELETE FROM dependencies WHERE task_id = ? AND depends_on_id = ?;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
