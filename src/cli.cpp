@@ -124,6 +124,48 @@ TimePoint time_or_throw(const std::string& s, const std::string& label) {
     return *tp;
 }
 
+int parse_every(const std::string& raw) {
+    const std::string s = lower(trim(raw));
+    if (s.empty()) throw UsageError("--every cannot be empty");
+
+    char unit = 'd';
+    std::string num_part = s;
+    if (!std::isdigit(static_cast<unsigned char>(s.back()))) {
+        unit = s.back();
+        num_part = s.substr(0, s.size() - 1);
+    }
+
+    const auto n = parse_int(num_part);
+    if (!n || *n <= 0) throw UsageError("invalid --every value '" + raw + "' (use e.g. 3d, 2w, 1m)");
+
+    int mult = 1;
+    if (unit == 'd') mult = 1;
+    else if (unit == 'w') mult = 7;
+    else if (unit == 'm') mult = 30;
+    else throw UsageError("unknown --every unit in '" + raw + "' (use d, w, or m)");
+
+    if (*n > 36600 / mult) throw UsageError("--every cannot exceed 36600 days");
+    return *n * mult;
+}
+
+Recurrence make_recurrence(int freq, const std::string& mask, TimePoint anchor_tp) {
+    Recurrence r;
+    r.frequency = freq;
+    try {
+        r.pattern = pack_pattern(mask, freq);
+    } catch (const std::invalid_argument& e) {
+        throw UsageError(e.what());
+    }
+    r.anchor = local_day_number(to_epoch(anchor_tp));
+    return r;
+}
+
+std::string format_recurrence(const Recurrence& r) {
+    std::string mask = unpack_pattern(r.pattern, r.frequency);
+    if (mask.size() > 14) mask = mask.substr(0, 14) + "...";
+    return "every " + std::to_string(r.frequency) + "d (" + mask + ")";
+}
+
 // Shared by add and edit. Returns the first problem, or nullopt if the task is fine.
 // If some category/type pairs turn out to be invalid, add that rule here.
 std::optional<std::string> validate(const Task& t) {
@@ -143,6 +185,10 @@ std::optional<std::string> validate(const Task& t) {
     case Type::Chill:
         if (t.start_time || t.end_time) return "Chill tasks have no --start/--end";
         break;
+    }
+    if (t.recurrence) {
+        if (t.type == Type::Chill) return "Chill tasks cannot repeat";
+        if (!t.end_time) return "repeating tasks need --end";
     }
     return std::nullopt;
 }
@@ -222,8 +268,9 @@ int ask_severity() {
 
 TimePoint ask_time(const std::string& label) {
     while (true) {
+        const std::string s = ask(label + " (YYYY-MM-DD or YYYY-MM-DD HH:MM)");
         try {
-            return time_or_throw(ask(label + " (YYYY-MM-DD or YYYY-MM-DD HH:MM)"), label);
+            return time_or_throw(s, label);
         } catch (const UsageError& e) {
             std::cout << "  " << e.what() << ", try again.\n";
         }
@@ -291,7 +338,7 @@ std::vector<Task> fetch(Database& db, const std::string& filter) {
 // ---------------------------------------------------------------- command args
 
 struct AddArgs {
-    std::optional<std::string> title, category, type, start, end;
+    std::optional<std::string> title, category, type, start, end, every, pattern;
     std::optional<int>         severity;
     std::optional<double>      total_hours;
 };
@@ -316,9 +363,10 @@ struct IdArgs {
 
 struct EditArgs {
     std::optional<int>         id;
-    std::optional<std::string> title, category, type, start, end;
+    std::optional<std::string> title, category, type, start, end, every, pattern;
     std::optional<int>         severity;
     std::optional<double>      total_hours;
+    bool                       no_repeat = false;
 };
 
 struct DepArgs {
@@ -344,7 +392,10 @@ int cmd_add(const AddArgs& a, Database& db, bool can_prompt) {
     if (a.type)     type     = type_or_throw(*a.type);
     if (a.start)    start    = time_or_throw(*a.start, "--start");
     if (a.end)      end      = time_or_throw(*a.end, "--end");
-
+    if (a.pattern && !a.every) throw UsageError("--pattern requires --every");
+    std::optional<int> every_days;
+    if (a.every) every_days = parse_every(*a.every);
+    
     Task t;
 
     if (a.title) t.title = trim(*a.title);
@@ -374,6 +425,11 @@ int cmd_add(const AddArgs& a, Database& db, bool can_prompt) {
             std::cout << "  must be after the start time.\n";
         }
     }
+    if (every_days) {
+        if (t.type == Type::Chill) throw UsageError("Chill tasks cannot repeat");
+        if (!t.end_time) throw UsageError("repeating tasks need --end");
+        t.recurrence = make_recurrence(*every_days, a.pattern.value_or("1"), *t.end_time);
+    }
 
     // Optional fields: only asked when we are already prompting for something else.
     if (a.severity) t.severity = *a.severity;
@@ -392,6 +448,7 @@ int cmd_add(const AddArgs& a, Database& db, bool can_prompt) {
 }
 
 int cmd_list(const ListArgs& a, Database& db) {
+    db.sync_recurring();
     const std::string filter = lower(a.filter);
     if (filter != "pending" && filter != "done" && filter != "all")
         throw UsageError("unknown filter '" + a.filter + "' (use pending, done or all)");
@@ -405,6 +462,9 @@ int cmd_list(const ListArgs& a, Database& db) {
     for (size_t i = 0; i < n; ++i) {
         std::cout << fmt_score(ranked[i].score, "%5.1f") << "  "
                   << task_to_line(ranked[i].task) << "\n";
+        if (ranked[i].task.recurrence) {
+            std::cout << "   repeats: " << format_recurrence(*ranked[i].task.recurrence) << "\n";
+        }
         if (ranked[i].task.status == "pending") {
             std::vector<int> blockers;
             for (int pid : db.get_prerequisites(ranked[i].task.id)) {
@@ -423,6 +483,7 @@ int cmd_list(const ListArgs& a, Database& db) {
 }
 
 int cmd_next(const NextArgs& a, Database& db) {
+    db.sync_recurring();
     const auto ranked = rank(db.list_tasks("pending"),db.get_all_deps(), std::chrono::system_clock::now());
     std::vector<Scored> available_tasks;
     for (const auto& s : ranked) {
@@ -444,6 +505,9 @@ int cmd_next(const NextArgs& a, Database& db) {
     for (size_t i = 0; i < n; ++i) {
         std::cout << "-> " << task_to_line(available_tasks[i].task)
                   << "\n   score: " << fmt_score(available_tasks[i].score, "%.1f") << "\n";
+        if (available_tasks[i].task.recurrence) {
+            std::cout << "   repeats: " << format_recurrence(*available_tasks[i].task.recurrence) << "\n";
+        }
         if (i + 1 < n) std::cout << "\n";
     }
     return 0;
@@ -531,9 +595,8 @@ int cmd_delete(const IdArgs& a, Database& db, bool can_prompt) {
 }
 
 int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
-    if (!a.title && !a.category && !a.type && !a.severity && !a.start && !a.end && !a.total_hours)
-        throw UsageError("nothing to change (use --title, -c, -t, -s, --start, --end, -T)");
-
+    if (!a.title && !a.category && !a.type && !a.severity && !a.start && !a.end && !a.total_hours && !a.every && !a.pattern && !a.no_repeat)
+        throw UsageError("nothing to change (use --title, -c, -t, -s, --start, --end, -T, -e, -p, --no-repeat)");
     const int id = require_id(a.id, can_prompt);
     const auto cur = db.get_task(id);
     if (!cur) {
@@ -549,6 +612,17 @@ int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
     if (a.start)       t.start_time = time_or_throw(*a.start, "--start");
     if (a.end)         t.end_time = time_or_throw(*a.end, "--end");
     if (a.total_hours) t.total_hours = *a.total_hours;
+    if (a.no_repeat) {
+        if (a.every || a.pattern) throw UsageError("cannot combine --no-repeat with --every or --pattern");
+        t.recurrence = std::nullopt;
+    }   else if (a.every || a.pattern) {
+        if (!t.end_time) throw UsageError("repeating tasks need --end");
+        int freq = a.every ? parse_every(*a.every) : (t.recurrence ? t.recurrence->frequency : throw UsageError("--pattern requires --every on a non-repeating task"));
+        std::string mask = a.pattern ? *a.pattern : (t.recurrence ? unpack_pattern(t.recurrence->pattern, t.recurrence->frequency) : "1");
+        t.recurrence = make_recurrence(freq, mask, *t.end_time);
+    }   else if (t.recurrence && a.end && t.end_time) {
+            t.recurrence->anchor = local_day_number(to_epoch(*t.end_time));
+    }
 
     if (const auto err = validate(t)) throw UsageError(*err);
 
@@ -594,13 +668,13 @@ void print_help() {
         "\n"
         "Commands (short alias in brackets):\n"
         "  add [a]          add \"<title>\" -c <acad|proj|life> -t <fixed|deadline|chill> -s <1-5>\n"
-        "                       [--start <time>] [--end <time>] [-T <total hours>]\n"
+        "                       [--start <time>] [--end <time>] [-T <total hours>] [-e <n>[d|w|m]] [-p <mask>]\n"   
         "  list [l]         list [pending|done|all] [-n <lines>]     ranked by score\n"
         "  next [n]         next [-n <lines>]                        what to do now\n"
         "  work [w]         work <id> <hours>                        log hours on a task\n"
         "  done [f]         done <id>\n"
         "  edit [e]         edit <id> [--title ..] [-c ..] [-t ..] [-s ..]\n"
-        "                       [--start ..] [--end ..] [-T ..]\n"
+        "                       [--start ..] [--end ..] [-T ..] [-e ..] [-p ..] [--no-repeat]\n"
         "  delete [d]       delete <id>\n"
         "  dependency [dep] dep add <id> <depends-on-id>\n"
         "                   dep rm <id> <depends-on-id>\n"
@@ -630,6 +704,8 @@ Outcome run_line(const std::vector<std::string>& tokens, Database& db, bool can_
     s_add->add_option("--start", add.start, "Start time (Fixed only): YYYY-MM-DD[ HH:MM]");
     s_add->add_option("--end", add.end, "End time / deadline: YYYY-MM-DD[ HH:MM]");
     s_add->add_option("-T,--total_hours,--hours", add.total_hours, "Estimated total hours of work")->check(CLI::PositiveNumber);
+    s_add->add_option("-e,--every", add.every, "Repeat interval: <n>[d|w|m] (e.g. 3d, 2w, 1m)");
+    s_add->add_option("-p,--pattern", add.pattern, "Bitmask of active days within cycle (e.g. 1010100)");
     s_add->callback([&] { cmd = "add"; rc = cmd_add(add, db, can_prompt); });
 
     ListArgs list;
@@ -664,6 +740,9 @@ Outcome run_line(const std::vector<std::string>& tokens, Database& db, bool can_
     s_edit->add_option("--start", edit.start, "Start time: YYYY-MM-DD[ HH:MM]");
     s_edit->add_option("--end", edit.end, "End time / deadline: YYYY-MM-DD[ HH:MM]");
     s_edit->add_option("-T,--total_hours,--hours", edit.total_hours, "Estimated total hours")->check(CLI::PositiveNumber);
+    s_edit->add_option("-e,--every", edit.every, "Repeat interval: <n>[d|w|m]");
+    s_edit->add_option("-p,--pattern", edit.pattern, "Bitmask of active days within cycle");
+    s_edit->add_flag("--no-repeat", edit.no_repeat, "Remove recurrence from task");
     s_edit->callback([&] { cmd = "edit"; rc = cmd_edit(edit, db, can_prompt); });
 
     IdArgs del;

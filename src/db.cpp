@@ -42,10 +42,15 @@ void Database::init_schema(const std::string& schema_sql_path) {
 }
 
 int Database::add_task(const Task& t) {
+if (sqlite3_exec(db_, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("add_task begin failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+
     const char* sql =
         "INSERT INTO tasks (title, type, category, severity, status, start_time, end_time, total_hours, done_hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
         throw std::runtime_error("add_task prepare failed: " + std::string(sqlite3_errmsg(db_)));
     }
 
@@ -59,17 +64,50 @@ int Database::add_task(const Task& t) {
     if (t.end_time.has_value())   sqlite3_bind_int64(stmt, 7, to_epoch(*t.end_time));
     else sqlite3_bind_null(stmt, 7);
     if (t.total_hours > 0) sqlite3_bind_double(stmt, 8, t.total_hours);
-    else sqlite3_bind_null(stmt,8);
+    else sqlite3_bind_null(stmt, 8);
     sqlite3_bind_double(stmt, 9, t.done_hours);
 
     if (sqlite3_step(stmt) != SQLITE_DONE) {
         std::string err = sqlite3_errmsg(db_);
         sqlite3_finalize(stmt);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
         throw std::runtime_error("add_task insert failed: " + err);
     }
     sqlite3_finalize(stmt);
 
-    return static_cast<int>(sqlite3_last_insert_rowid(db_));
+    int new_id = static_cast<int>(sqlite3_last_insert_rowid(db_));
+
+    if (t.recurrence.has_value()) {
+        const char* rsql =
+            "INSERT INTO repeating_tasks (task_id, frequency, pattern, anchor) VALUES (?, ?, ?, ?);";
+        sqlite3_stmt* rstmt = nullptr;
+        if (sqlite3_prepare_v2(db_, rsql, -1, &rstmt, nullptr) != SQLITE_OK) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("add_task recurrence prepare failed: " + err);
+        }
+        sqlite3_bind_int(rstmt, 1, new_id);
+        sqlite3_bind_int(rstmt, 2, t.recurrence->frequency);
+        sqlite3_bind_blob(rstmt, 3, t.recurrence->pattern.data(),
+                          static_cast<int>(t.recurrence->pattern.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int(rstmt, 4, t.recurrence->anchor);
+
+        if (sqlite3_step(rstmt) != SQLITE_DONE) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_finalize(rstmt);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("add_task recurrence insert failed: " + err);
+        }
+        sqlite3_finalize(rstmt);
+    }
+
+    if (sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        std::string err = sqlite3_errmsg(db_);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        throw std::runtime_error("add_task commit failed: " + err);
+    }
+
+    return new_id;
 }
 
 Task Database::row_to_task(sqlite3_stmt* stmt) {
@@ -96,15 +134,28 @@ Task Database::row_to_task(sqlite3_stmt* stmt) {
     }
 
     t.done_hours = sqlite3_column_double(stmt, 9);
-    t.created_at  = from_epoch(sqlite3_column_int64(stmt, 10));
+    t.created_at = from_epoch(sqlite3_column_int64(stmt, 10));
+
+    if (sqlite3_column_type(stmt, 11) != SQLITE_NULL) {
+        Recurrence rec;
+        rec.frequency = sqlite3_column_int(stmt, 11);
+        const auto* raw = static_cast<const uint8_t*>(sqlite3_column_blob(stmt, 12));
+        int bytes = sqlite3_column_bytes(stmt, 12);
+        if (raw && bytes > 0) rec.pattern.assign(raw, raw + bytes);
+        rec.anchor = sqlite3_column_int(stmt, 13);
+        t.recurrence = std::move(rec);
+    }
+
     return t;
 }
 
 std::optional<Task> Database::get_task(int id) {
     const char* sql =
-        "SELECT id, title, category, type, severity, status, "
-        "start_time, end_time, total_hours, done_hours, created_at "
-        "FROM tasks WHERE id = ?;";
+        "SELECT t.id, t.title, t.category, t.type, t.severity, t.status, "
+        "t.start_time, t.end_time, t.total_hours, t.done_hours, t.created_at, "
+        "r.frequency, r.pattern, r.anchor "
+        "FROM tasks t LEFT JOIN repeating_tasks r ON r.task_id = t.id "
+        "WHERE t.id = ?;";
 
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -122,12 +173,14 @@ std::optional<Task> Database::get_task(int id) {
 
 std::vector<Task> Database::list_tasks(const std::string& status_filter) {
     std::string sql =
-        "SELECT id, title, category, type, severity, status, "
-        "start_time, end_time, total_hours, done_hours, created_at FROM tasks";
+        "SELECT t.id, t.title, t.category, t.type, t.severity, t.status, "
+        "t.start_time, t.end_time, t.total_hours, t.done_hours, t.created_at, "
+        "r.frequency, r.pattern, r.anchor "
+        "FROM tasks t LEFT JOIN repeating_tasks r ON r.task_id = t.id";
 
     bool filter = !status_filter.empty() && status_filter != "all";
     if (filter) {
-        sql += " WHERE status = ?";
+        sql += " WHERE t.status = ?";
     }
     sql += ";";
 
@@ -201,11 +254,16 @@ bool Database::log_work(int id, double hours) {
 }
 
 bool Database::update_task(const Task& t) {
+    if (sqlite3_exec(db_, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("update_task begin failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+
     const char* sql =
         "UPDATE tasks SET title = ?, category = ?, type = ?, severity = ?, status = ?, "
         "start_time = ?, end_time = ?, total_hours = ?, done_hours = ? WHERE id = ?;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
         throw std::runtime_error("update_task prepare failed: " + std::string(sqlite3_errmsg(db_)));
     }
 
@@ -226,10 +284,67 @@ bool Database::update_task(const Task& t) {
     if (sqlite3_step(stmt) != SQLITE_DONE) {
         std::string err = sqlite3_errmsg(db_);
         sqlite3_finalize(stmt);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
         throw std::runtime_error("update_task failed: " + err);
     }
     sqlite3_finalize(stmt);
-    return sqlite3_changes(db_) > 0;
+
+    bool updated = sqlite3_changes(db_) > 0;
+    if (!updated) {
+        sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
+        return false;
+    }
+
+    if (t.recurrence.has_value()) {
+        const char* rsql =
+            "INSERT INTO repeating_tasks (task_id, frequency, pattern, anchor) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(task_id) DO UPDATE SET "
+            "frequency = excluded.frequency, pattern = excluded.pattern, anchor = excluded.anchor;";
+        sqlite3_stmt* rstmt = nullptr;
+        if (sqlite3_prepare_v2(db_, rsql, -1, &rstmt, nullptr) != SQLITE_OK) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("update_task recurrence prepare failed: " + err);
+        }
+        sqlite3_bind_int(rstmt, 1, t.id);
+        sqlite3_bind_int(rstmt, 2, t.recurrence->frequency);
+        sqlite3_bind_blob(rstmt, 3, t.recurrence->pattern.data(),
+                          static_cast<int>(t.recurrence->pattern.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int(rstmt, 4, t.recurrence->anchor);
+
+        if (sqlite3_step(rstmt) != SQLITE_DONE) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_finalize(rstmt);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("update_task recurrence upsert failed: " + err);
+        }
+        sqlite3_finalize(rstmt);
+    } else {
+        const char* dsql = "DELETE FROM repeating_tasks WHERE task_id = ?;";
+        sqlite3_stmt* dstmt = nullptr;
+        if (sqlite3_prepare_v2(db_, dsql, -1, &dstmt, nullptr) != SQLITE_OK) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("update_task recurrence delete prepare failed: " + err);
+        }
+        sqlite3_bind_int(dstmt, 1, t.id);
+
+        if (sqlite3_step(dstmt) != SQLITE_DONE) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_finalize(dstmt);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("update_task recurrence delete failed: " + err);
+        }
+        sqlite3_finalize(dstmt);
+    }
+
+    if (sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        std::string err = sqlite3_errmsg(db_);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        throw std::runtime_error("update_task commit failed: " + err);
+    }
+
+    return updated;
 }
 
 std::vector<int> Database::get_prerequisites(int task_id) {
@@ -301,4 +416,90 @@ bool Database::remove_dep(int task_id, int depends_on_id) {
     sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return sqlite3_changes(db_) > 0;
+}
+
+int Database::sync_recurring() {
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const char* sel_sql =
+        "SELECT t.id, t.start_time, t.end_time, r.frequency, r.pattern, r.anchor "
+        "FROM tasks t "
+        "JOIN repeating_tasks r ON r.task_id = t.id "
+        "WHERE t.end_time IS NOT NULL AND t.end_time <= ?;";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sel_sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("sync_recurring prepare failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+    sqlite3_bind_int64(stmt, 1, now);
+
+    struct RollItem {
+        int id;
+        bool has_start;
+        int64_t new_start;
+        int64_t new_end;
+    };
+    std::vector<RollItem> updates;
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        int id = sqlite3_column_int(stmt, 0);
+        bool has_start = sqlite3_column_type(stmt, 1) != SQLITE_NULL;
+        int64_t start_t = has_start ? sqlite3_column_int64(stmt, 1) : 0;
+        int64_t end_t = sqlite3_column_int64(stmt, 2);
+        int64_t duration = has_start ? (end_t - start_t) : 0;
+
+        Recurrence r;
+        r.frequency = sqlite3_column_int(stmt, 3);
+        const auto* raw = static_cast<const uint8_t*>(sqlite3_column_blob(stmt, 4));
+        int bytes = sqlite3_column_bytes(stmt, 4);
+        if (raw && bytes > 0) r.pattern.assign(raw, raw + bytes);
+        r.anchor = sqlite3_column_int(stmt, 5);
+
+        if (r.frequency <= 0 || r.pattern.empty()) continue;
+
+        do {
+            end_t += 86400;
+        } while (end_t <= now ||
+                 !r.is_active_day(local_day_number(static_cast<std::time_t>(end_t)) - r.anchor));
+
+        updates.push_back({id, has_start, end_t - duration, end_t});
+    }
+    sqlite3_finalize(stmt);
+
+    if (updates.empty()) return 0;
+
+    if (sqlite3_exec(db_, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        throw std::runtime_error("sync_recurring begin failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+
+    const char* upd_sql =
+        "UPDATE tasks SET start_time = ?, end_time = ?, status = 'pending', done_hours = 0 WHERE id = ?;";
+    sqlite3_stmt* upd = nullptr;
+    if (sqlite3_prepare_v2(db_, upd_sql, -1, &upd, nullptr) != SQLITE_OK) {
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        throw std::runtime_error("sync_recurring update prepare failed: " + std::string(sqlite3_errmsg(db_)));
+    }
+
+    for (const auto& u : updates) {
+        if (u.has_start) sqlite3_bind_int64(upd, 1, u.new_start);
+        else sqlite3_bind_null(upd, 1);
+        sqlite3_bind_int64(upd, 2, u.new_end);
+        sqlite3_bind_int(upd, 3, u.id);
+
+        if (sqlite3_step(upd) != SQLITE_DONE) {
+            std::string err = sqlite3_errmsg(db_);
+            sqlite3_finalize(upd);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            throw std::runtime_error("sync_recurring update failed: " + err);
+        }
+        sqlite3_reset(upd);
+    }
+    sqlite3_finalize(upd);
+
+    if (sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        std::string err = sqlite3_errmsg(db_);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        throw std::runtime_error("sync_recurring commit failed: " + err);
+    }
+
+    return static_cast<int>(updates.size());
 }

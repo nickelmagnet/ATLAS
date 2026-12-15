@@ -70,9 +70,19 @@ double CalcScore(const Task& t, TimePoint now) {
 			return base + (top - base) / (1.0 + std::exp(-2.0 * (1.0 - (days_eff) / lead)));
 		}
 
-		const double span = days_between(t.created_at, *t.end_time);
+		TimePoint cycle_start = t.created_at;
+		if (t.recurrence) {
+			TimePoint prev_end = *t.end_time;
+			const auto& r = *t.recurrence;
+			do {
+				prev_end -= std::chrono::hours{24};
+			} while (!r.is_active_day(local_day_number(to_epoch(prev_end)) - r.anchor));
+			cycle_start = std::max(t.created_at, prev_end);
+		}
+
+		const double span = days_between(cycle_start, *t.end_time);
 		if (span <= 0.0) return top;
-		const double p = std::clamp(days_between(t.created_at, now) / span, 0.0, 1.0);
+		const double p = std::clamp(days_between(cycle_start, now) / span, 0.0, 1.0);
 		const double p_eff = std::clamp(1 - (1 - p) * multiplier, 0.0, 1.0);
 
 		if (t.category == Category::Projects)

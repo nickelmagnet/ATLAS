@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
             std::cerr << "Warning: schema.sql not found at " << schema_path
                 << " — assuming DB already initialized.\n";
         }
-
+        db.sync_recurring();
         return run_cli(argc, argv, db);
     }
     catch (const std::exception& e) {

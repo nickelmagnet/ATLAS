@@ -31,6 +31,8 @@ public:
     std::vector<int> get_prerequisites(int task_id);
     std::vector<std::pair<int,int>> get_all_deps();
 
+    int sync_recurring();
+
 private:
     sqlite3* db_ = nullptr;
     Task row_to_task(sqlite3_stmt* stmt);

@@ -84,3 +84,58 @@ std::optional<TimePoint> parse_time(std::string_view s) {
 
     return std::chrono::zoned_time{std::chrono::current_zone(), local_tp}.get_sys_time();
 }
+
+std::vector<uint8_t> pack_pattern(const std::string& mask, int frequency) {
+    if (frequency <= 0 || frequency > 36600) {
+        throw std::invalid_argument("frequency must be between 1 and 36600 days");
+    }
+
+    std::vector<uint8_t> blob((frequency + 7) / 8, 0);
+    bool has_one = false;
+    int limit = std::min<int>(static_cast<int>(mask.size()), frequency);
+
+    for (int i = 0; i < limit; ++i) {
+        if (mask[i] == '1') {
+            blob[i >> 3] |= static_cast<uint8_t>(1u << (i & 7));
+            has_one = true;
+        } else if (mask[i] != '0') {
+            throw std::invalid_argument("pattern must contain only 0 and 1");
+        }
+    }
+
+    if (!has_one) {
+        throw std::invalid_argument("pattern must have at least one 1 within cycle");
+    }
+    return blob;
+}
+
+std::string unpack_pattern(const std::vector<uint8_t>& blob, int frequency) {
+    if (frequency <= 0) return "";
+    std::string out(frequency, '0');
+    for (int i = 0; i < frequency; ++i) {
+        size_t byte_idx = static_cast<size_t>(i >> 3);
+        if (byte_idx < blob.size() && ((blob[byte_idx] >> (i & 7)) & 1u)) {
+            out[i] = '1';
+        }
+    }
+    return out;
+}
+
+int local_day_number(int64_t epoch_sec) {
+    std::time_t t = static_cast<std::time_t>(epoch_sec);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    int y = tm.tm_year + 1900;
+    unsigned m = static_cast<unsigned>(tm.tm_mon + 1);
+    unsigned d = static_cast<unsigned>(tm.tm_mday);
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<int>(doe) - 719468;
+}

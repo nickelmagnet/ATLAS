@@ -23,3 +23,11 @@ CREATE TABLE IF NOT EXISTS dependencies (
     PRIMARY KEY (task_id, depends_on_id),
     CHECK (task_id != depends_on_id)
 );
+
+CREATE TABLE IF NOT EXISTS repeating_tasks (
+    task_id     INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    frequency   INTEGER NOT NULL DEFAULT 1
+                CHECK (frequency > 0),
+    pattern     BLOB NOT NULL,
+    anchor      INTEGER NOT NULL
+);
