@@ -4,12 +4,22 @@
 
 No cloud sync (yet), a single binary and a local `atlas.db`.
 
-## What it does
+## Features
 
-- **Priority math, not manual sorting:** Tasks are scored automatically based on type (`fixed`, `deadline`, `chill`), category (`acad`, `proj`, `life`), severity (`1`–`5`), and hours logged(its a real number to account for minutes/seconds too).
-- **Smart dependencies:** If a high-priority task is blocked by something else (`dep add 2 1`), the prerequisite inherits the urgent score so `atlas next` tells you to do the dependency first.
-- **Bit-packed recurring tasks:** Repeat anything on an arbitrary day cycle (`-e 1w -p 1010100`). Expired tasks roll forward in place on startup.
-- **One-line or interactive:** Run commands directly from your terminal or launch `atlas` with no arguments for an interactive shell.
+- **Priority Engine™:** Every task is scored from its type (`fixed`, `deadline`, `chill`),
+  category (`acad`, `proj`, `life`), severity (`1`-`5`) and hours logged. Hours are a real
+  number, so 20 minutes counts as `0.33`. No manual sorting, no vibes-based prioritisation.
+
+- **Dependency Awareness:** Tell ATLAS that task 2 needs task 1 (`dep add 2 1`) and the
+  prerequisite inherits the urgency of whatever it's blocking. `atlas next` then tells you
+  to do the boring prerequisite first, because it has been promoted.
+
+- **Bit-Packed Recurrence:** Repeat anything on any day cycle (`-e 1w -p 1010100`) with the
+  schedule stored as a bitmask, for no good reason other than that it's fun. Expired
+  repeating tasks roll forward in place on their own.
+
+- **Two Modes of Operation:** Run one-liners straight from your terminal, or launch `atlas`
+  with no arguments for an interactive shell. Both do the same things. Pick based on mood.
 
 ## Quick start
 
@@ -25,7 +35,7 @@ atlas work 1 1.5         # log 1.5 hours on #1
 atlas done 1             # mark #1 done
 
 # See what matters
-atlas next               # the single highest-priority unblocked task
+atlas next               # next highest-priority unblocked tasks
 atlas list               # everything pending, ranked by score
 ```
 
@@ -49,4 +59,4 @@ cmake --build <build_dir>
 | `done <id>` | `f` | Mark a task complete |
 | `edit <id> [flags] [--no-repeat]` | `e` | Update fields or strip recurrence |
 | `delete <id>` | `d` | Delete a task permanently |
-| `dep add\|rm <id> <prereq-id>` | `dependency` | Add or remove a task dependency |
+| `dependency add\|rm <id> <prereq-id>` | `dep` | Add or remove a task dependency |
