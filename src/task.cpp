@@ -1,5 +1,9 @@
 #include "task.h"
 #include <sstream>
+#include <algorithm>
+#include <ctime>
+#include <format>
+#include <stdexcept>
 #include <cassert>
 
 std::string task_to_line(const Task& t) {

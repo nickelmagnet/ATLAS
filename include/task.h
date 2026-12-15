@@ -4,6 +4,8 @@
 #include <chrono>
 #include <string_view>
 #include <unordered_map>
+#include <cstdint>
+#include <vector>
 
 using TimePoint = std::chrono::system_clock::time_point;
 
