@@ -27,5 +27,6 @@ target_link_libraries(atlas PRIVATE
 
 add_executable(test_scorer
     src/scorer.cpp
+    src/task.cpp
     tests/scorer_test.cpp
 )
