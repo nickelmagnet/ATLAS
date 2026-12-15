@@ -316,9 +316,9 @@ struct Scored {
     double score;
 };
 
-std::vector<Scored> rank(const std::vector<Task>& tasks,const std::vector<std::pair<int, int>>& deps, TimePoint now) {
+std::vector<Scored> rank(const std::vector<Task>& tasks, const std::vector<std::pair<int, int>>& deps, TimePoint now) {
     std::vector<Scored> out;
-    std::unordered_map<int,double> scores = compute_effective_scores(tasks,deps,now);
+    std::unordered_map<int, double> scores = compute_effective_scores(tasks, deps, now);
     out.reserve(tasks.size());
     for (const Task& t : tasks) out.push_back({t, scores[t.id]});
     std::stable_sort(out.begin(), out.end(),
@@ -376,6 +376,28 @@ struct DepArgs {
 
 // ---------------------------------------------------------------- commands
 
+// Prints "atlas <cmd>: No task with id #<id>" and returns the failure exit code.
+int no_such_task(const std::string& cmd, int id) {
+    std::cerr << "atlas " << cmd << ": No task with id #" << id << "\n";
+    return 1;
+}
+
+// The prerequisites of a task that are still pending.
+std::vector<int> pending_prereqs(Database& db, int task_id) {
+    std::vector<int> out;
+    for (int pid : db.get_prerequisites(task_id)) {
+        auto p = db.get_task(pid);
+        if (p && p->status == "pending") out.push_back(pid);
+    }
+    return out;
+}
+
+void print_repeats(const Task& t) {
+    if (t.recurrence) {
+        std::cout << "   repeats: " << format_recurrence(*t.recurrence) << "\n";
+    }
+}
+
 int cmd_add(const AddArgs& a, Database& db, bool can_prompt) {
     bool prompted = false;
     auto need = [&](const std::string& what) {
@@ -395,7 +417,7 @@ int cmd_add(const AddArgs& a, Database& db, bool can_prompt) {
     if (a.pattern && !a.every) throw UsageError("--pattern requires --every");
     std::optional<int> every_days;
     if (a.every) every_days = parse_every(*a.every);
-    
+
     Task t;
 
     if (a.title) t.title = trim(*a.title);
@@ -453,24 +475,19 @@ int cmd_list(const ListArgs& a, Database& db) {
     if (filter != "pending" && filter != "done" && filter != "all")
         throw UsageError("unknown filter '" + a.filter + "' (use pending, done or all)");
 
-    const auto ranked = rank(fetch(db, filter),db.get_all_deps(), std::chrono::system_clock::now());
+    const auto ranked = rank(fetch(db, filter), db.get_all_deps(), std::chrono::system_clock::now());
     if (ranked.empty()) {
         std::cout << "No " << filter << " tasks.\n";
         return 0;
     }
     const size_t n = a.n ? std::min(ranked.size(), static_cast<size_t>(*a.n)) : ranked.size();
     for (size_t i = 0; i < n; ++i) {
-        std::cout << fmt_score(ranked[i].score, "%5.1f") << "  "
-                  << task_to_line(ranked[i].task) << "\n";
-        if (ranked[i].task.recurrence) {
-            std::cout << "   repeats: " << format_recurrence(*ranked[i].task.recurrence) << "\n";
-        }
-        if (ranked[i].task.status == "pending") {
-            std::vector<int> blockers;
-            for (int pid : db.get_prerequisites(ranked[i].task.id)) {
-                auto p = db.get_task(pid);
-                if (p && p->status == "pending") blockers.push_back(pid);
-            }
+        const Scored& s = ranked[i];
+        std::cout << fmt_score(s.score, "%5.1f") << "  "
+                  << task_to_line(s.task) << "\n";
+        print_repeats(s.task);
+        if (s.task.status == "pending") {
+            const std::vector<int> blockers = pending_prereqs(db, s.task.id);
             if (!blockers.empty()) {
                 std::cout << "   blocked by:";
                 for (int pid : blockers) std::cout << " #" << pid;
@@ -484,18 +501,10 @@ int cmd_list(const ListArgs& a, Database& db) {
 
 int cmd_next(const NextArgs& a, Database& db) {
     db.sync_recurring();
-    const auto ranked = rank(db.list_tasks("pending"),db.get_all_deps(), std::chrono::system_clock::now());
+    const auto ranked = rank(db.list_tasks("pending"), db.get_all_deps(), std::chrono::system_clock::now());
     std::vector<Scored> available_tasks;
     for (const auto& s : ranked) {
-        bool blocked = false;
-        for (int prereq_id : db.get_prerequisites(s.task.id)) {
-            auto p = db.get_task(prereq_id);
-            if (p && p->status == "pending") {
-                blocked = true;
-                break;
-            }
-        }
-        if (!blocked) available_tasks.push_back(s);
+        if (pending_prereqs(db, s.task.id).empty()) available_tasks.push_back(s);
     }
     if (available_tasks.empty()) {
         std::cout << "Nothing pending. You're clear.\n";
@@ -503,11 +512,10 @@ int cmd_next(const NextArgs& a, Database& db) {
     }
     const size_t n = std::min(available_tasks.size(), static_cast<size_t>(a.n.value_or(1)));
     for (size_t i = 0; i < n; ++i) {
-        std::cout << "-> " << task_to_line(available_tasks[i].task)
-                  << "\n   score: " << fmt_score(available_tasks[i].score, "%.1f") << "\n";
-        if (available_tasks[i].task.recurrence) {
-            std::cout << "   repeats: " << format_recurrence(*available_tasks[i].task.recurrence) << "\n";
-        }
+        const Scored& s = available_tasks[i];
+        std::cout << "-> " << task_to_line(s.task)
+                  << "\n   score: " << fmt_score(s.score, "%.1f") << "\n";
+        print_repeats(s.task);
         if (i + 1 < n) std::cout << "\n";
     }
     return 0;
@@ -560,10 +568,7 @@ int cmd_work(const WorkArgs& w, Database& db, bool can_prompt) {
     else if (can_prompt) hours = ask_hours_required("Hours worked");
     else throw UsageError("missing hours");
 
-    if (!db.get_task(id)) {
-        std::cerr << "atlas work: No task with id #" << id << "\n";
-        return 1;
-    }
+    if (!db.get_task(id)) return no_such_task("work", id);
     db.log_work(id, hours);
 
     const auto t = db.get_task(id);
@@ -580,8 +585,7 @@ int cmd_done(const IdArgs& a, Database& db, bool can_prompt) {
         std::cout << "Marked #" << id << " done.\n";
         return 0;
     }
-    std::cerr << "atlas done: No task with id #" << id << "\n";
-    return 1;
+    return no_such_task("done", id);
 }
 
 int cmd_delete(const IdArgs& a, Database& db, bool can_prompt) {
@@ -590,8 +594,7 @@ int cmd_delete(const IdArgs& a, Database& db, bool can_prompt) {
         std::cout << "Deleted #" << id << "\n";
         return 0;
     }
-    std::cerr << "atlas delete: No task with id #" << id << "\n";
-    return 1;
+    return no_such_task("delete", id);
 }
 
 int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
@@ -599,10 +602,7 @@ int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
         throw UsageError("nothing to change (use --title, -c, -t, -s, --start, --end, -T, -e, -p, --no-repeat)");
     const int id = require_id(a.id, can_prompt);
     const auto cur = db.get_task(id);
-    if (!cur) {
-        std::cerr << "atlas edit: No task with id #" << id << "\n";
-        return 1;
-    }
+    if (!cur) return no_such_task("edit", id);
 
     Task t = *cur;
     if (a.title)       t.title = trim(*a.title);
@@ -615,21 +615,22 @@ int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
     if (a.no_repeat) {
         if (a.every || a.pattern) throw UsageError("cannot combine --no-repeat with --every or --pattern");
         t.recurrence = std::nullopt;
-    }   else if (a.every || a.pattern) {
+    } else if (a.every || a.pattern) {
         if (!t.end_time) throw UsageError("repeating tasks need --end");
-        int freq = a.every ? parse_every(*a.every) : (t.recurrence ? t.recurrence->frequency : throw UsageError("--pattern requires --every on a non-repeating task"));
-        std::string mask = a.pattern ? *a.pattern : (t.recurrence ? unpack_pattern(t.recurrence->pattern, t.recurrence->frequency) : "1");
+        int freq = a.every ? parse_every(*a.every)
+                           : (t.recurrence ? t.recurrence->frequency
+                                           : throw UsageError("--pattern requires --every on a non-repeating task"));
+        std::string mask = a.pattern ? *a.pattern
+                                     : (t.recurrence ? unpack_pattern(t.recurrence->pattern, t.recurrence->frequency)
+                                                     : "1");
         t.recurrence = make_recurrence(freq, mask, *t.end_time);
-    }   else if (t.recurrence && a.end && t.end_time) {
-            t.recurrence->anchor = local_day_number(to_epoch(*t.end_time));
+    } else if (t.recurrence && a.end && t.end_time) {
+        t.recurrence->anchor = local_day_number(to_epoch(*t.end_time));
     }
 
     if (const auto err = validate(t)) throw UsageError(*err);
 
-    if (!db.update_task(t)) {
-        std::cerr << "atlas edit: No task with id #" << id << "\n";
-        return 1;
-    }
+    if (!db.update_task(t)) return no_such_task("edit", id);
     std::cout << "Updated #" << id << "\n";
     return 0;
 }
@@ -637,14 +638,8 @@ int cmd_edit(const EditArgs& a, Database& db, bool can_prompt) {
 int cmd_dep_add(const DepArgs& a, Database& db) {
     if (a.id == a.prereq_id)
         throw UsageError("a task cannot depend on itself");
-    if (!db.get_task(a.id)) {
-        std::cerr << "atlas dep: No task with id #" << a.id << "\n";
-        return 1;
-    }
-    if (!db.get_task(a.prereq_id)) {
-        std::cerr << "atlas dep: No task with id #" << a.prereq_id << "\n";
-        return 1;
-    }
+    if (!db.get_task(a.id))        return no_such_task("dep", a.id);
+    if (!db.get_task(a.prereq_id)) return no_such_task("dep", a.prereq_id);
     if (!db.add_dep(a.id, a.prereq_id))
         throw UsageError("dependency already exists or creates a cycle");
 
@@ -660,6 +655,7 @@ int cmd_dep_rm(const DepArgs& a, Database& db) {
     std::cout << "Removed dependency #" << a.id << " -> #" << a.prereq_id << "\n";
     return 0;
 }
+
 // ---------------------------------------------------------------- help
 
 void print_help() {
@@ -668,7 +664,7 @@ void print_help() {
         "\n"
         "Commands (short alias in brackets):\n"
         "  add [a]          add \"<title>\" -c <acad|proj|life> -t <fixed|deadline|chill> -s <1-5>\n"
-        "                       [--start <time>] [--end <time>] [-T <total hours>] [-e <n>[d|w|m]] [-p <mask>]\n"   
+        "                       [--start <time>] [--end <time>] [-T <total hours>] [-e <n>[d|w|m]] [-p <mask>]\n"
         "  list [l]         list [pending|done|all] [-n <lines>]     ranked by score\n"
         "  next [n]         next [-n <lines>]                        what to do now\n"
         "  work [w]         work <id> <hours>                        log hours on a task\n"
@@ -687,6 +683,17 @@ void print_help() {
 }
 
 // ---------------------------------------------------------------- one command line
+
+// The positional "id" shared by work / done / edit / delete.
+void add_id_option(CLI::App* cmd, std::optional<int>& id) {
+    cmd->add_option("id", id, "Task id")->check(CLI::PositiveNumber);
+}
+
+// The two positionals shared by `dep add` and `dep rm`.
+void add_dep_options(CLI::App* cmd, DepArgs& d) {
+    cmd->add_option("id", d.id, "Blocked task id")->required()->check(CLI::PositiveNumber);
+    cmd->add_option("depends-on-id", d.prereq_id, "Prerequisite task id")->required()->check(CLI::PositiveNumber);
+}
 
 Outcome run_line(const std::vector<std::string>& tokens, Database& db, bool can_prompt) {
     CLI::App app{"ATLAS - A Tiny Little Assistant System", "atlas"};
@@ -721,18 +728,18 @@ Outcome run_line(const std::vector<std::string>& tokens, Database& db, bool can_
 
     WorkArgs work;
     auto* s_work = app.add_subcommand("work", "Log hours worked on a task")->alias("w");
-    s_work->add_option("id", work.id, "Task id")->check(CLI::PositiveNumber);
+    add_id_option(s_work, work.id);
     s_work->add_option("hours", work.hours, "Hours worked")->check(CLI::PositiveNumber);
     s_work->callback([&] { cmd = "work"; rc = cmd_work(work, db, can_prompt); });
 
     IdArgs done;
     auto* s_done = app.add_subcommand("done", "Mark a task done")->alias("f");
-    s_done->add_option("id", done.id, "Task id")->check(CLI::PositiveNumber);
+    add_id_option(s_done, done.id);
     s_done->callback([&] { cmd = "done"; rc = cmd_done(done, db, can_prompt); });
 
     EditArgs edit;
     auto* s_edit = app.add_subcommand("edit", "Change fields of a task")->alias("e");
-    s_edit->add_option("id", edit.id, "Task id")->check(CLI::PositiveNumber);
+    add_id_option(s_edit, edit.id);
     s_edit->add_option("--title", edit.title, "New title");
     s_edit->add_option("-c,--category", edit.category, "acad | proj | life");
     s_edit->add_option("-t,--type", edit.type, "fixed | deadline | chill");
@@ -747,20 +754,18 @@ Outcome run_line(const std::vector<std::string>& tokens, Database& db, bool can_
 
     IdArgs del;
     auto* s_del = app.add_subcommand("delete", "Delete a task for good")->alias("d");
-    s_del->add_option("id", del.id, "Task id")->check(CLI::PositiveNumber);
+    add_id_option(s_del, del.id);
     s_del->callback([&] { cmd = "delete"; rc = cmd_delete(del, db, can_prompt); });
-   
+
     DepArgs dep_add, dep_rm;
     auto* s_dep = app.add_subcommand("dependency", "Manage task dependencies")->alias("dep");
     s_dep->require_subcommand(1);
     auto* s_dep_add = s_dep->add_subcommand("add", "Make <id> depend on <depends-on-id>");
-    s_dep_add->add_option("id", dep_add.id, "Blocked task id")->required()->check(CLI::PositiveNumber);
-    s_dep_add->add_option("depends-on-id", dep_add.prereq_id, "Prerequisite task id")->required()->check(CLI::PositiveNumber);
+    add_dep_options(s_dep_add, dep_add);
     s_dep_add->callback([&] { cmd = "dependency"; rc = cmd_dep_add(dep_add, db); });
 
     auto* s_dep_rm = s_dep->add_subcommand("rm", "Remove a dependency");
-    s_dep_rm->add_option("id", dep_rm.id, "Blocked task id")->required()->check(CLI::PositiveNumber);
-    s_dep_rm->add_option("depends-on-id", dep_rm.prereq_id, "Prerequisite task id")->required()->check(CLI::PositiveNumber);
+    add_dep_options(s_dep_rm, dep_rm);
     s_dep_rm->callback([&] { cmd = "dependency"; rc = cmd_dep_rm(dep_rm, db); });
 
     std::vector<const char*> argv{"atlas"};
