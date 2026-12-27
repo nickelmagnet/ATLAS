@@ -1,9 +1,6 @@
 #include "db.h"
 #include <sqlite3.h>
 #include <stdexcept>
-#include <fstream>
-#include <sstream>
-#include <iostream>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdint>
@@ -11,6 +8,12 @@
 
 namespace {
 
+// Copies schema.sql during preprocessing
+
+const char SCHEMA[] = {
+    #embed "../schema.sql"
+    , '\0'
+};
 // ---------------------------------------------------------------- sqlite helpers
 
 // Runs SQL that returns no rows (BEGIN, COMMIT, ROLLBACK...). True on success.
@@ -160,15 +163,9 @@ Database::~Database() {
     if (db_) sqlite3_close(db_);
 }
 
-void Database::init_schema(const std::string& schema_sql_path) {
-    std::ifstream f(schema_sql_path);
-    if (!f) throw std::runtime_error("Cannot open schema file: " + schema_sql_path);
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    std::string schema = ss.str();
-
+void Database::init_schema() {
     std::string err;
-    if (!exec_sql(db_, schema.c_str(), err)) {
+    if (!exec_sql(db_, SCHEMA, err)) {
         throw std::runtime_error("Schema init failed: " + err);
     }
 }

@@ -14,7 +14,7 @@ public:
     Database(const Database&) = delete;
     Database& operator=(const Database&) = delete;
 
-    void init_schema(const std::string& schema_sql_path);
+    void init_schema();
 
     int add_task(const Task& t);              // returns new id
     std::optional<Task> get_task(int id);
